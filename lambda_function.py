@@ -39,6 +39,43 @@ def _lookup_pricing(company_id):
         return {}
 
 
+# RMS Restricted companies: list built daily by daily-brief from the Pipeline company field.
+_RESTRICTED_CACHE = {"ts": 0.0, "ids": set(), "names": set()}
+
+
+def _is_restricted(company_id, company_name):
+    """True when this company is RMS Restricted. An unreadable list keeps the last one."""
+    c = _RESTRICTED_CACHE
+    if time.time() - c["ts"] > 600:
+        c["ts"] = time.time()
+        try:
+            obj = boto3.client("s3").get_object(Bucket="full-pipeline-cache", Key="restricted-issuers.json")
+            rows = json.loads(obj["Body"].read().decode("utf-8")).get("companies") or []
+            c["ids"] = {str(r.get("id")) for r in rows}
+            c["names"] = {str(r.get("name") or "").strip().lower() for r in rows if r.get("name")}
+        except Exception as e:
+            print(f"restricted: list not read ({type(e).__name__})")
+    return (str(company_id or "").strip() in c["ids"]
+            or str(company_name or "").strip().lower() in c["names"])
+
+
+def _restricted_page(name):
+    who = html.escape(name) if name else "This company"
+    return {
+        "statusCode": 200,
+        "headers": {"Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex, nofollow"},
+        "body": ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                 "<title>Restricted | Gracia Group</title>"
+                 '<link rel="stylesheet" href="https://s3.us-east-1.amazonaws.com/main.css/master.css"></head>'
+                 '<body><div style="max-width:560px;margin:60px auto;padding:24px;text-align:center">'
+                 f"<h1>{who} is restricted.</h1>"
+                 "<p>Rainmaker Securities does not trade this company, so bids and offers can&rsquo;t be accepted.</p>"
+                 '<p><a href="https://trades.graciagroup.com/">View live indications</a></p>'
+                 "</div></body></html>"),
+    }
+
+
 def _lookup_holders(company_name):
     """Read holder_counts.json and return the holder count for this company name
     (case-insensitive), or None on any miss. Never raises."""
@@ -291,6 +328,8 @@ def _handle_post(event):
         return _json_response(400, {"ok": False, "error": "Select only one structure."})
     if not company_id:
         return _json_response(400, {"ok": False, "error": "Missing company."})
+    if _is_restricted(company_id, company_name):
+        return _json_response(400, {"ok": False, "error": "This company is restricted. Rainmaker Securities does not trade it."})
 
     _resp_deal_id = (_q(event, "deal_id") or "").strip()
     _resp_px = (_q(event, "px") or "").strip()
@@ -348,6 +387,9 @@ def _render_page(event):
     # recover the display name from the directory pricing map.
     if company_id and not company_name:
         company_name = ((_lookup_pricing(company_id) or {}).get("name") or "").strip()
+
+    if _is_restricted(company_id, company_name):
+        return _restricted_page(company_name)
 
     safe_name = html.escape(company_name) if company_name else "this company"
     safe_id = html.escape(company_id)

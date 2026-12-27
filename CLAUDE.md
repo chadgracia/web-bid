@@ -1,5 +1,8 @@
 # web-bid
 
+## RMS Restricted companies
+- `_is_restricted` (`full-pipeline-cache/restricted-issuers.json`, cached 10 min): the bid page shows "<name> is restricted." and POST is refused. Tests: `tests/test_restricted.py`.
+
 ## SECURITY RULES — MANDATORY (read before any change)
 
 This repo is PUBLIC, and so are its GitHub Actions logs. Secrets have leaked from Chad's repos 5-6 times. Never again.
